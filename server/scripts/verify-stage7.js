@@ -4,7 +4,7 @@
  *
  * Usage:
  *   cd server
- *   $env:GEMINI_API_KEY="your-key"; node scripts/verify-stage7.js [recipient@email.com]
+ *   GEMINI_API_KEY=your-key node scripts/verify-stage7.js recipient@email.com
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
@@ -89,7 +89,11 @@ async function trySendEmail(to, questions) {
 }
 
 async function main() {
-  const to = process.argv[2] || process.env.TEST_SURVEY_TO || 'utkarshkumartiwari999@gmail.com';
+  const to = process.argv[2] || process.env.TEST_SURVEY_TO;
+  if (!to) {
+    console.error('Usage: node scripts/verify-stage7.js <recipient@email.com>  (or set TEST_SURVEY_TO)');
+    process.exit(1);
+  }
 
   console.log('Model:', GEMINI_MODEL);
   const productName = 'Paralink Nord 3 Pro';
