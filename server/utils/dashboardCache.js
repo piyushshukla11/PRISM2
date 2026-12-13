@@ -10,65 +10,15 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes stale threshold
 const store = {}; // { productId: { data, platform: { data }, ts } }
 let warming = false;
 
-/* ── Feature weights (mirrors dashboard.js) ───────────────────── */
-const FEATURE_WEIGHTS = {
-  performance: 0.20,
-  battery_life: 0.18,
-  build_quality: 0.15,
-  value_for_money: 0.15,
-  customer_support: 0.12,
-  delivery_speed: 0.10,
-  packaging: 0.10,
-};
-const FEATURE_KEYS = Object.keys(FEATURE_WEIGHTS);
-
-/* ── Helpers (same logic as dashboard.js to keep parity) ──────── */
-function computeFeatureSentiment(reviews) {
-  const stats = {};
-  for (const r of reviews) {
-    if (!r.features) continue;
-    let feats;
-    try { feats = typeof r.features === 'string' ? JSON.parse(r.features) : r.features; } catch { continue; }
-    for (const [f, d] of Object.entries(feats)) {
-      if (!stats[f]) stats[f] = { positive: 0, negative: 0, count: 0 };
-      stats[f].count++;
-      if (d.sentiment === 'positive') stats[f].positive++;
-      else stats[f].negative++;
-    }
-  }
-  const result = {};
-  for (const [f, s] of Object.entries(stats)) {
-    result[f] = {
-      positive: s.count > 0 ? +(s.positive / s.count).toFixed(2) : 0,
-      negative: s.count > 0 ? +(s.negative / s.count).toFixed(2) : 0,
-      count: s.count,
-    };
-  }
-  return result;
-}
-
-function computeHealthScore(fs) {
-  let score = 0;
-  for (const [f, w] of Object.entries(FEATURE_WEIGHTS)) {
-    if (fs[f]) score += fs[f].positive * w;
-  }
-  return Math.round(score * 100);
-}
-
-function getSentimentLabel(pct) {
-  if (pct >= 0.80) return 'Overwhelmingly Positive';
-  if (pct >= 0.65) return 'Mostly Positive';
-  if (pct >= 0.50) return 'Moderately Positive';
-  if (pct >= 0.35) return 'Mixed';
-  return 'Mostly Negative';
-}
-
-function getWeekString(date) {
-  const d = new Date(date);
-  const ys = new Date(d.getFullYear(), 0, 1);
-  const wn = Math.ceil(((d - ys) / 86400000 + ys.getDay() + 1) / 7);
-  return `${d.getFullYear()}-W${String(wn).padStart(2, '0')}`;
-}
+const {
+  FEATURE_KEYS,
+  computeFeatureSentiment,
+  computeHealthScore,
+  buildProductSummary,
+  rankIssues,
+} = require('./metrics');
+const { getWeekString } = require('./weeks');
+const { getProductName, NAMES } = require('./productCatalog');
 
 function buildTimeseriesVisualHints(weeklyTrends) {
   const hints = [];
@@ -139,19 +89,12 @@ async function buildDashboard(productId, platformFilter) {
   const fs = computeFeatureSentiment(reviews);
   const healthScore = computeHealthScore(fs);
 
-  // Summary
-  const totalPos = Object.values(fs).reduce((s, f) => s + (f.positive * f.count), 0);
-  const totalCnt = Object.values(fs).reduce((s, f) => s + f.count, 0);
-  const posPct = totalCnt > 0 ? totalPos / totalCnt : 0;
-  const label = getSentimentLabel(posPct);
-  const topIssues = Object.entries(fs).filter(([, v]) => v.negative > 0.3)
-    .sort((a, b) => b[1].negative - a[1].negative).slice(0, 2)
-    .map(([f, d]) => `${f.replace(/_/g, ' ')} (${Math.round(d.negative * 100)}%)`).join(' and ');
-  let summary = `${label} (${Math.round(posPct * 100)}% positive, ${reviewCount} reviews)`;
-  if (topIssues) summary += `, driven by ${topIssues} issues`;
+  const summary = buildProductSummary(fs, reviewCount);
 
   // Issues
-  const issues = await Insight.findAll({ where: { product_id: productId }, order: [['confidence', 'DESC']] });
+  const issues = rankIssues(
+    (await Insight.findAll({ where: { product_id: productId } })).map((i) => i.toJSON())
+  );
 
   // Weekly trends
   const byWeek = {};
@@ -218,7 +161,7 @@ async function buildDashboard(productId, platformFilter) {
     flagged_count: flaggedCount,
     feature_sentiment: fs,
     product_summary: summary,
-    issues: issues.map(i => i.toJSON()),
+    issues,
     weekly_trends: weeklyTrends,
     timeseries_visual,
     what_changed_this_week: whatChanged,
@@ -264,7 +207,7 @@ async function buildLeaderboard() {
   }
   return Object.entries(byProduct).map(([pid, prs]) => {
     const fs = computeFeatureSentiment(prs);
-    return { product_id: pid, name: pid.replace(/_/g, ' '), health_score: computeHealthScore(fs) };
+    return { product_id: pid, name: getProductName(pid), health_score: computeHealthScore(fs) };
   }).sort((a, b) => b.health_score - a.health_score);
 }
 
@@ -273,7 +216,7 @@ async function buildLeaderboard() {
 async function warmAll() {
   warming = true;
   const t0 = Date.now();
-  const products = ['prod_001', 'prod_002', 'prod_003', 'prod_004'];
+  const products = Object.keys(NAMES);
 
   for (const pid of products) {
     try {
@@ -299,6 +242,14 @@ function getCache(productId) {
   if (!entry) return null;
   if (Date.now() - entry.ts > CACHE_TTL_MS) return null; // stale
   return entry.data;
+}
+
+function setCache(productId, data) {
+  store[productId] = { data, ts: Date.now() };
+}
+
+function setLeaderboardCache(data) {
+  store._leaderboard = { data, ts: Date.now() };
 }
 
 function getLeaderboardCache() {
@@ -328,6 +279,8 @@ module.exports = {
   warmAll,
   getCache,
   getLeaderboardCache,
+  setCache,
+  setLeaderboardCache,
   invalidateProduct,
   buildDashboard,
   buildLeaderboard,

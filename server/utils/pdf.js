@@ -1,8 +1,8 @@
 /**
  * PDF Report Generator
  * Renders a consulting-style PDF report for a product using inline HTML.
- * Uses the html-pdf-node package (lightweight, no Puppeteer browser download needed).
- * Falls back to a JSON report if PDF rendering fails.
+ * Renders to PDF with Puppeteer when it is installed; otherwise the HTML report is served
+ * as-is (it prints cleanly to PDF from the browser).
  *
  * Structure:
  * 1. Cover page — product name, date, platform scope
@@ -16,56 +16,12 @@ const fs = require('fs');
 const path = require('path');
 const { Review, Insight } = require('../models');
 
-// Feature weights for health score calculation
-const FEATURE_WEIGHTS = {
-  performance: 0.20,
-  battery_life: 0.18,
-  build_quality: 0.15,
-  value_for_money: 0.15,
-  customer_support: 0.12,
-  delivery_speed: 0.10,
-  packaging: 0.10,
-};
-
-function getSentimentLabel(pct) {
-  if (pct >= 0.80) return 'Overwhelmingly Positive';
-  if (pct >= 0.65) return 'Mostly Positive';
-  if (pct >= 0.50) return 'Moderately Positive';
-  if (pct >= 0.35) return 'Mixed';
-  return 'Mostly Negative';
-}
-
-function computeFeatureSentiment(reviews) {
-  const stats = {};
-  for (const r of reviews) {
-    if (!r.features) continue;
-    let feats;
-    try { feats = typeof r.features === 'string' ? JSON.parse(r.features) : r.features; } catch { continue; }
-    for (const [f, d] of Object.entries(feats)) {
-      if (!stats[f]) stats[f] = { positive: 0, negative: 0, count: 0 };
-      stats[f].count++;
-      if (d.sentiment === 'positive') stats[f].positive++;
-      else stats[f].negative++;
-    }
-  }
-  const result = {};
-  for (const [f, s] of Object.entries(stats)) {
-    result[f] = {
-      positive: s.count > 0 ? +(s.positive / s.count).toFixed(2) : 0,
-      negative: s.count > 0 ? +(s.negative / s.count).toFixed(2) : 0,
-      count: s.count,
-    };
-  }
-  return result;
-}
-
-function computeHealthScore(fs) {
-  let score = 0;
-  for (const [f, w] of Object.entries(FEATURE_WEIGHTS)) {
-    if (fs[f]) score += fs[f].positive * w;
-  }
-  return Math.round(score * 100);
-}
+const {
+  computeFeatureSentiment,
+  computeHealthScore,
+  buildProductSummary,
+  rankIssues,
+} = require('./metrics');
 
 /**
  * Generates the HTML content for the PDF report.
@@ -231,23 +187,12 @@ async function generatePDF(productId, platform, reportId) {
 
   const featureSentiment = computeFeatureSentiment(reviews);
   const healthScore = computeHealthScore(featureSentiment);
+  const summary = buildProductSummary(featureSentiment, reviewCount);
 
-  // Summary
-  const totalPos = Object.values(featureSentiment).reduce((s, f) => s + (f.positive * f.count), 0);
-  const totalCnt = Object.values(featureSentiment).reduce((s, f) => s + f.count, 0);
-  const posPct = totalCnt > 0 ? totalPos / totalCnt : 0;
-  const label = getSentimentLabel(posPct);
-  const topIssueFeatures = Object.entries(featureSentiment).filter(([, v]) => v.negative > 0.3)
-    .sort((a, b) => b[1].negative - a[1].negative).slice(0, 2)
-    .map(([f, d]) => `${f.replace(/_/g, ' ')} (${Math.round(d.negative * 100)}%)`).join(' and ');
-  let summary = `${label} (${Math.round(posPct * 100)}% positive, ${reviewCount} reviews)`;
-  if (topIssueFeatures) summary += `, driven by ${topIssueFeatures} issues`;
-
-  // Issues
-  const issues = await Insight.findAll({
-    where: { product_id: productId },
-    order: [['confidence', 'DESC']],
-  });
+  // Issues, in the same priority order as the dashboard
+  const issues = rankIssues(
+    (await Insight.findAll({ where: { product_id: productId } })).map((i) => i.toJSON())
+  );
 
   const generatedAt = new Date().toISOString().split('T')[0];
 
@@ -259,7 +204,7 @@ async function generatePDF(productId, platform, reportId) {
     flaggedCount,
     featureSentiment,
     summary,
-    issues: issues.map(i => i.toJSON()),
+    issues,
     generatedAt,
   });
 
