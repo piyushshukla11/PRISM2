@@ -17,7 +17,10 @@ const {
   buildProductSummary,
   rankIssues,
 } = require('./metrics');
-const { getWeekString } = require('./weeks');
+const { getWeekString, weekDistance } = require('./weeks');
+
+const TREND_WINDOW_WEEKS = 4;
+const TREND_MIN_MENTIONS = 3;
 const { getProductName, NAMES } = require('./productCatalog');
 
 function buildTimeseriesVisualHints(weeklyTrends) {
@@ -99,19 +102,28 @@ async function buildDashboard(productId, platformFilter) {
   // Weekly trends
   const byWeek = {};
   for (const r of reviews) { const w = getWeekString(r.timestamp); if (!byWeek[w]) byWeek[w] = []; byWeek[w].push(r); }
-  const sortedWeeks = Object.keys(byWeek).sort().slice(-24);
+  const allWeeks = Object.keys(byWeek).sort();
+  const sortedWeeks = allWeeks.slice(-24);
+  // Each point is a trailing window of TREND_WINDOW_WEEKS weeks: single weeks hold one or two
+  // mentions per feature, which made every line jump between 0% and 100%.
   const weeklyTrends = sortedWeeks.map(w => {
-    const wfs = computeFeatureSentiment(byWeek[w]);
+    const windowReviews = allWeeks
+      .filter((x) => x <= w && weekDistance(x, w) < TREND_WINDOW_WEEKS)
+      .flatMap((x) => byWeek[x]);
+    const wfs = computeFeatureSentiment(windowReviews);
     const entry = { week: w };
     for (const f of FEATURE_KEYS) {
-      entry[f] = wfs[f] ? wfs[f].positive : null;
-      entry[`${f}_negative`] = wfs[f] ? wfs[f].negative : null;
+      const enough = wfs[f] && wfs[f].count >= TREND_MIN_MENTIONS;
+      entry[f] = enough ? wfs[f].positive : null;
+      entry[`${f}_negative`] = enough ? wfs[f].negative : null;
+      entry[`${f}_count`] = wfs[f] ? wfs[f].count : 0;
     }
     return entry;
   });
   const timeseries_visual = {
     hints: buildTimeseriesVisualHints(weeklyTrends),
     legend: {
+      window: `Each point covers the ${TREND_WINDOW_WEEKS} weeks ending that week (${TREND_MIN_MENTIONS}+ mentions)`,
       positive_rate: 'Share of mentions scored positive (health view)',
       negative_rate: 'Share of mentions scored negative (complaints view)',
       batch_spike: 'Short sharp surge — often batch, carrier, or packaging wave',

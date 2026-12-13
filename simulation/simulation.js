@@ -3,7 +3,7 @@
  * Handles: product grid, review display + sort, add-review form, API POST.
  */
 
-const API_BASE = 'http://localhost:5000/api';
+const API_BASE = window.PRISM_API_BASE || 'http://localhost:5000/api';
 let seedData = null;
 let currentPlatform = '';
 let currentProductId = null;
@@ -311,7 +311,8 @@ async function submitReview(productId, platform) {
     if (res.ok) {
       showStatus(status, 'success', '✅ Review sent to PRISM! Pipeline running...');
     } else {
-      showStatus(status, 'warning', `⚠️ Saved locally (API responded ${res.status})`);
+      const body = await res.json().catch(() => ({}));
+      showStatus(status, 'warning', `⚠️ Not sent: ${body.error || `API responded ${res.status}`}`);
     }
   } catch {
     showStatus(status, 'warning', '⚠️ Saved locally — backend not running.');

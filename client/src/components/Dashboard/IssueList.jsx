@@ -10,47 +10,13 @@ function typeLabel(issue) {
 export default function IssueList({ issues }) {
   const [isExpanded, setIsExpanded] = useState(false);
 
-  // MOCK DATA FOR DEMO
-  const demoIssues = [
-    {
-      id: 'mock_1',
-      feature: 'battery_life',
-      issue_type: 'Batch Issue',
-      severity: 'Critical',
-      affected_pct: 0.35,
-      recommendation: 'Immediate investigation required. A localized batch of batteries (likely from recent manufacturing run) is draining within 60 minutes. Initiate recall process for affected serial numbers.',
-      confidence_level: 'high',
-      confidence: 0.92
-    },
-    {
-      id: 'mock_2',
-      feature: 'build_quality',
-      issue_type: 'Design Creep',
-      severity: 'Medium',
-      affected_pct: 0.22,
-      recommendation: 'Material fatigue reported consistently over the last 100 days. Users describe the plastic housing as feeling "cheap". Consider upgrading polymer grade in next hardware revision.',
-      confidence_level: 'high',
-      confidence: 0.88
-    },
-    {
-      id: 'mock_3',
-      feature: 'customer_support',
-      issue_type: 'Service SLA',
-      severity: 'Low',
-      affected_pct: 0.08,
-      recommendation: 'Minor delays noted in ticket resolution for replacement requests. Ensure support staff capacity meets recent spike in battery complaints.',
-      confidence_level: 'medium',
-      confidence: 0.65
-    }
-  ];
-
-  const displayIssues = issues?.length ? issues : demoIssues;
+  const displayIssues = issues || [];
   const visibleIssues = isExpanded ? displayIssues : displayIssues.slice(0, 5);
 
   if (!displayIssues?.length) {
     return (
       <p className="text-sm text-slate-500">
-        No ranked issues yet — insights appear as clusters stabilize in the graph pipeline.
+        No negative clusters right now. Issues appear when reviews in the graph complain about the same feature.
       </p>
     );
   }
@@ -89,6 +55,7 @@ export default function IssueList({ issues }) {
       </ul>
       {displayIssues.length > 5 && (
         <button
+          type="button"
           onClick={() => setIsExpanded(!isExpanded)}
           className="mt-4 w-full rounded-md border border-white/10 bg-black/40 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
         >

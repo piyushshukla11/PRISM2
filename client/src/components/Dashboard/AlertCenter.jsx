@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { io } from 'socket.io-client';
 import { fetchAlerts } from '../../api';
+import { onSocket } from '../../socket';
 import { labelFeature } from '../../constants/features';
 
 export default function AlertCenter({ productId }) {
@@ -9,10 +9,14 @@ export default function AlertCenter({ productId }) {
   const [dismissed, setDismissed] = useState(() => new Set());
 
   const load = useCallback(async () => {
-    const res = await fetchAlerts();
-    if (res.ok) {
-      const data = await res.json();
-      setAlerts(Array.isArray(data) ? data : []);
+    try {
+      const res = await fetchAlerts();
+      if (res.ok) {
+        const data = await res.json();
+        setAlerts(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      /* offline: keep whatever we have */
     }
   }, []);
 
@@ -20,16 +24,13 @@ export default function AlertCenter({ productId }) {
     load();
   }, [load]);
 
-  useEffect(() => {
-    const socket = io({
-      path: '/socket.io',
-      withCredentials: true,
-    });
-    socket.on('alert:new', (alert) => {
-      setAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)]);
-    });
-    return () => socket.disconnect();
-  }, []);
+  useEffect(
+    () =>
+      onSocket('alert:new', (alert) => {
+        setAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)]);
+      }),
+    []
+  );
 
   const visible = alerts.filter((a) => !dismissed.has(a.id) && (!productId || a.product_id === productId));
 
@@ -42,7 +43,7 @@ export default function AlertCenter({ productId }) {
       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-red-400/90">Alerts</p>
       <h3 className="mb-2 text-sm font-semibold text-red-100">Real-time</h3>
       <p className="mb-3 text-xs text-red-200/70">
-        Fires when weekly negative sentiment for a feature exceeds 60% (also pushed live via Socket.io).
+        Fires when this week's negative share for a feature exceeds 60% (3+ mentions); pushed live via Socket.io.
       </p>
       <ul className="space-y-2">
         <AnimatePresence>

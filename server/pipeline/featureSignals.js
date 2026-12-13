@@ -47,7 +47,7 @@ const FEATURE_PATTERNS = {
 /** Extra regex per product_id — nudges domain vocabulary into the right feature buckets. */
 const PRODUCT_HINTS = {
   prod_001: [
-    [/\b(earbuds?|tws|earphones?|buds?|anc)\b/i, 'performance'],
+    [/\b(earbuds?|tws|earphones?|buds?|anc|sound|audio|bass|treble|mic|call quality)\b/i, 'performance'],
     [/\b(case|charging case|ear\s*tip)\b/i, 'build_quality'],
   ],
   prod_002: [
