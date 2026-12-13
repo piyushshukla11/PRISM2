@@ -199,10 +199,45 @@ function classifyCluster(size, weekCount) {
   return weekCount >= 3 ? 'systemic' : 'batch';
 }
 
+/**
+ * Demo Center: how this review would connect to the existing graph, without writing anything.
+ */
 async function processDemo(review, extractResult) {
+  const features = featureKeysBySimilarity(extractResult);
+  const sentiments = {};
+  for (const [f, data] of Object.entries(extractResult.features || {})) sentiments[f] = data.sentiment;
+  const candidate = {
+    features,
+    sentiments,
+    week: getWeekString(review.timestamp || new Date()),
+    embedding: extractResult.embedding || null,
+  };
+
+  const existingNodes = await GraphNode.findAll({ where: { product_id: review.product_id } });
+  const linked = [];
+  for (const existing of existingNodes) {
+    const weight = edgeWeightBetween(candidate, existing);
+    if (weight > EDGE_THRESHOLD) linked.push({ node: existing, weight });
+  }
+  linked.sort((a, b) => b.weight - a.weight);
+
+  // The cluster most of the strongest links point into is where this review would land.
+  const clusterVotes = {};
+  for (const { node } of linked.slice(0, 20)) {
+    const key = node.cluster_id || node.id;
+    clusterVotes[key] = clusterVotes[key] || { count: 0, type: node.cluster_type };
+    clusterVotes[key].count++;
+  }
+  const best = Object.values(clusterVotes).sort((a, b) => b.count - a.count)[0];
+
   return {
-    features_detected: Object.keys(extractResult.features || {}),
-    message: 'Graph node created, edges computed, clusters classified',
+    features_detected: features,
+    edges_created: linked.length,
+    nodes_compared: existingNodes.length,
+    strongest_weight: linked[0] ? +linked[0].weight.toFixed(3) : null,
+    cluster_type: best ? best.type : 'isolated',
+    week: candidate.week,
+    preview: true,
   };
 }
 

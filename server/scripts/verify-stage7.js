@@ -46,11 +46,11 @@ Return ONLY a valid JSON array, no markdown, no explanation:
     throw new Error('Set GEMINI_API_KEY in .env or environment');
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const response = await axios.post(
     url,
     { contents: [{ parts: [{ text: prompt }] }] },
-    { timeout: 60000 }
+    { timeout: 60000, headers: { 'x-goog-api-key': key } }
   );
   const text = response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   const cleaned = stripCodeFences(text);

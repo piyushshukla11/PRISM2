@@ -13,8 +13,10 @@
  * 6. Recommendations — full priority list with actions
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { Review, Insight } = require('../models');
+const { getProductName } = require('./productCatalog');
 
 const {
   computeFeatureSentiment,
@@ -23,11 +25,27 @@ const {
   rankIssues,
 } = require('./metrics');
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Where reports are written and served from (/reports). Serverless hosts only allow the temp dir. */
+function reportsDir() {
+  if (process.env.REPORTS_DIR) return process.env.REPORTS_DIR;
+  if (process.env.VERCEL || process.env.VERCEL_ENV) return path.join(os.tmpdir(), 'prism-reports');
+  return path.join(__dirname, '..', 'reports');
+}
+
 /**
  * Generates the HTML content for the PDF report.
  */
 function generateReportHTML(data) {
-  const { productId, platform, healthScore, reviewCount, flaggedCount,
+  const { productId, productName = productId, platform, healthScore, reviewCount, flaggedCount,
     featureSentiment, summary, issues, generatedAt } = data;
 
   const featureBarsHTML = Object.entries(featureSentiment)
@@ -38,7 +56,7 @@ function generateReportHTML(data) {
       return `
         <div style="margin-bottom: 12px;">
           <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-            <span style="font-weight: 600; text-transform: capitalize;">${feature.replace(/_/g, ' ')}</span>
+            <span style="font-weight: 600; text-transform: capitalize;">${escapeHtml(feature.replace(/_/g, ' '))}</span>
             <span style="color: #94a3b8; font-size: 12px;">${stats.count} reviews</span>
           </div>
           <div style="display: flex; height: 24px; border-radius: 4px; overflow: hidden; background: #334155;">
@@ -54,23 +72,23 @@ function generateReportHTML(data) {
     return `
       <div style="background: #1e293b; border-radius: 8px; padding: 16px; margin-bottom: 12px; border-left: 4px solid ${sevColor};">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <h4 style="margin: 0; text-transform: capitalize; color: #f1f5f9;">${(issue.feature || '').replace(/_/g, ' ')}</h4>
+          <h4 style="margin: 0; text-transform: capitalize; color: #f1f5f9;">${escapeHtml((issue.feature || '').replace(/_/g, ' '))}</h4>
           <div style="display: flex; gap: 8px; align-items: center;">
-            <span style="background: ${sevColor}22; color: ${sevColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-transform: uppercase;">${issue.severity}</span>
-            <span style="background: ${confColor}22; color: ${confColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600;">${issue.issue_type}</span>
+            <span style="background: ${sevColor}22; color: ${sevColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-transform: uppercase;">${escapeHtml(issue.severity)}</span>
+            <span style="background: ${confColor}22; color: ${confColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600;">${escapeHtml(issue.issue_type)}</span>
           </div>
         </div>
         <div style="display: flex; gap: 24px; margin-bottom: 8px; font-size: 13px; color: #94a3b8;">
           <span>Confidence: <strong style="color: ${confColor};">${Math.round((issue.confidence || 0) * 100)}%</strong></span>
           <span>Affected: <strong>${Math.round((issue.affected_pct || 0) * 100)}%</strong> of reviews</span>
         </div>
-        <p style="margin: 0; font-size: 13px; color: #cbd5e1; line-height: 1.5;">${issue.recommendation || 'No recommendation available.'}</p>
+        <p style="margin: 0; font-size: 13px; color: #cbd5e1; line-height: 1.5;">${escapeHtml(issue.recommendation || 'No recommendation available.')}</p>
       </div>`;
   }).join('');
 
   const topIssues = issues.slice(0, 3);
   const execSummaryItems = topIssues.map(i =>
-    `<li style="margin-bottom: 6px;"><strong style="text-transform: capitalize;">${(i.feature || '').replace(/_/g, ' ')}</strong> — ${i.severity} severity, ${i.issue_type} issue (${Math.round((i.confidence || 0) * 100)}% confidence)</li>`
+    `<li style="margin-bottom: 6px;"><strong style="text-transform: capitalize;">${escapeHtml((i.feature || '').replace(/_/g, ' '))}</strong> — ${escapeHtml(i.severity)} severity, ${escapeHtml(i.issue_type)} issue (${Math.round((i.confidence || 0) * 100)}% confidence)</li>`
   ).join('');
 
   return `
@@ -107,8 +125,8 @@ function generateReportHTML(data) {
   <!-- Section 1: Cover -->
   <div class="section" style="text-align: center; padding: 60px 0;">
     <h1 style="font-size: 36px; margin-bottom: 16px;">PRISM Intelligence Report</h1>
-    <p style="font-size: 18px; color: #94a3b8; margin-bottom: 8px;">Product: <strong style="color: #f1f5f9; text-transform: capitalize;">${productId.replace(/_/g, ' ')}</strong></p>
-    <p style="font-size: 14px; color: #64748b;">Platform: ${platform} | Generated: ${generatedAt}</p>
+    <p style="font-size: 18px; color: #94a3b8; margin-bottom: 8px;">Product: <strong style="color: #f1f5f9; text-transform: capitalize;">${escapeHtml(productName)}</strong></p>
+    <p style="font-size: 14px; color: #64748b;">Platform: ${escapeHtml(platform)} | Generated: ${escapeHtml(generatedAt)}</p>
     <div style="margin-top: 40px;">
       <div class="score-badge" style="margin: 0 auto; width: 120px; height: 120px; font-size: 48px;">${healthScore}</div>
       <p style="margin-top: 12px; color: #94a3b8;">Health Score</p>
@@ -120,7 +138,7 @@ function generateReportHTML(data) {
   <div class="section">
     <h2>Executive Summary</h2>
     <div class="card">
-      <p style="font-size: 15px; margin-bottom: 16px;">${summary}</p>
+      <p style="font-size: 15px; margin-bottom: 16px;">${escapeHtml(summary)}</p>
       <div style="display: flex; gap: 32px; margin-bottom: 16px;">
         <div><span class="meta">Total Reviews</span><br><strong style="font-size: 24px;">${reviewCount}</strong></div>
         <div><span class="meta">Flagged</span><br><strong style="font-size: 24px; color: #ef4444;">${flaggedCount}</strong></div>
@@ -148,7 +166,7 @@ function generateReportHTML(data) {
   <div class="section">
     <h2>Product Summary</h2>
     <div class="card" style="text-align: center; padding: 32px;">
-      <p style="font-size: 18px; font-style: italic; color: #f1f5f9;">"${summary}"</p>
+      <p style="font-size: 18px; font-style: italic; color: #f1f5f9;">"${escapeHtml(summary)}"</p>
     </div>
   </div>
 
@@ -198,6 +216,7 @@ async function generatePDF(productId, platform, reportId) {
 
   const html = generateReportHTML({
     productId,
+    productName: getProductName(productId),
     platform: platform || 'all',
     healthScore,
     reviewCount,
@@ -208,40 +227,41 @@ async function generatePDF(productId, platform, reportId) {
     generatedAt,
   });
 
-  // Ensure reports directory exists
-  const reportsDir = path.join(__dirname, '..', 'reports');
-  if (!fs.existsSync(reportsDir)) {
-    fs.mkdirSync(reportsDir, { recursive: true });
-  }
+  const dir = reportsDir();
+  fs.mkdirSync(dir, { recursive: true });
 
-  // Save as HTML report (Puppeteer-free approach for hackathon)
-  // This can be opened in browser and printed to PDF, or we can use
-  // a lightweight html-to-pdf if available
-  const htmlPath = path.join(reportsDir, `${reportId}.html`);
+  // The HTML report is always written; it opens in the browser and prints to PDF.
+  const htmlPath = path.join(dir, `${reportId}.html`);
   fs.writeFileSync(htmlPath, html, 'utf-8');
 
-  // Try Puppeteer if available
+  // Render a real PDF when Puppeteer is installed (optional dependency).
+  let puppeteer;
   try {
-    const puppeteer = require('puppeteer');
-    const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+    puppeteer = require('puppeteer');
+  } catch {
+    return { filePath: htmlPath, reportUrl: `/reports/${reportId}.html` };
+  }
+
+  let browser;
+  try {
+    browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'networkidle0' });
-    const pdfPath = path.join(reportsDir, `${reportId}.pdf`);
+    const pdfPath = path.join(dir, `${reportId}.pdf`);
     await page.pdf({
       path: pdfPath,
       format: 'A4',
       printBackground: true,
       margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' },
     });
-    await browser.close();
-    // Clean up HTML temp file
     fs.unlinkSync(htmlPath);
     return { filePath: pdfPath, reportUrl: `/reports/${reportId}.pdf` };
   } catch (err) {
-    console.warn(`[PDF] Puppeteer not available, serving HTML report: ${err.message}`);
-    // Fallback: serve the HTML report directly
+    console.warn(`[PDF] PDF rendering failed, serving HTML report: ${err.message}`);
     return { filePath: htmlPath, reportUrl: `/reports/${reportId}.html` };
+  } finally {
+    if (browser) await browser.close().catch(() => {});
   }
 }
 
-module.exports = { generatePDF, generateReportHTML };
+module.exports = { generatePDF, generateReportHTML, reportsDir, escapeHtml };

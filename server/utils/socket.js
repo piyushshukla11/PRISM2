@@ -2,11 +2,11 @@ let io = null;
 
 function initSocket(server) {
   const { Server } = require('socket.io');
+  const { corsOrigin } = require('../config/cors');
+  // Same origin policy as the REST API (the old hardcoded list rejected the app on any
+  // host other than localhost:5173/3000).
   io = new Server(server, {
-    cors: {
-      origin: ['http://localhost:5173', 'http://localhost:3000'],
-      credentials: true,
-    },
+    cors: { origin: corsOrigin(), credentials: true },
   });
 
   io.on('connection', (socket) => {

@@ -1,15 +1,11 @@
 const jwt = require('jsonwebtoken');
+const { jwtSecret } = require('../config/auth.config');
 
 /**
  * JWT validation middleware.
- * Applied to all routes except POST /api/auth/login.
+ * Applied to the protected /api routes (see app.js).
  */
 function authMiddleware(req, res, next) {
-  // Skip auth for login endpoint
-  if (req.path === '/api/auth/login' && req.method === 'POST') {
-    return next();
-  }
-
   const token = req.cookies?.token;
 
   if (!token) {
@@ -17,8 +13,7 @@ function authMiddleware(req, res, next) {
   }
 
   try {
-    const JWT_SECRET = process.env.JWT_SECRET || 'prism-hackathon-secret-key-2026';
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, jwtSecret());
     req.user = decoded;
     next();
   } catch (err) {
