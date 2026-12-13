@@ -9,44 +9,46 @@ const embeddings = require('./embeddings');
 async function trustFilter(reviewData) {
   const text = reviewData.normalized_text || reviewData.review_text || '';
 
-  // 1. Exact dedup via hash
+  // 1. Exact dedup via hash (per product: the same short sentence about two products is fine)
   const hash = crypto.createHash('sha256').update(text.toLowerCase().trim()).digest('hex');
   const existingHash = await Review.findOne({
-    where: { text_hash: hash, status: 'processed' },
+    where: { text_hash: hash, status: 'processed', product_id: reviewData.product_id },
   });
   if (existingHash) {
     return { pass: false, reason: 'Exact duplicate detected', hash };
   }
 
-  // 2. Near-duplicate via cosine similarity
+  // 2. Near-duplicate via cosine similarity (skipped when the embedding model is unavailable)
+  let reviewEmbedding = null;
   try {
-    const reviewEmbedding = await embeddings.embed(text);
+    reviewEmbedding = await embeddings.embed(text);
     const recentReviews = await Review.findAll({
       where: { product_id: reviewData.product_id, status: 'processed' },
       order: [['createdAt', 'DESC']],
       limit: 100,
+      attributes: ['id', 'embedding'],
     });
 
     for (const existing of recentReviews) {
-      if (!existing.embedding) continue;
-      const existingEmb = JSON.parse(existing.embedding);
+      if (!existing.embedding || existing.id === reviewData.id) continue;
+      let existingEmb;
+      try { existingEmb = JSON.parse(existing.embedding); } catch { continue; }
       const sim = embeddings.cosineSimilarity(reviewEmbedding, existingEmb);
       if (sim > 0.92) {
         return { pass: false, reason: `Near-duplicate (similarity: ${sim.toFixed(3)})`, hash, embedding: reviewEmbedding };
       }
     }
-
-    // 3. Bot/spam heuristics
-    const spamResult = checkSpam(reviewData, text);
-    if (!spamResult.pass) {
-      return { ...spamResult, hash, embedding: reviewEmbedding };
-    }
-
-    return { pass: true, reason: null, hash, embedding: reviewEmbedding };
   } catch (err) {
-    console.warn(`[Stage 2] Embedding check failed, passing through: ${err.message}`);
-    return { pass: true, reason: null, hash, embedding: null };
+    console.warn(`[Stage 2] Embedding check failed, skipping near-duplicate check: ${err.message}`);
   }
+
+  // 3. Bot/spam heuristics (always run)
+  const spamResult = checkSpam(reviewData, text);
+  if (!spamResult.pass) {
+    return { ...spamResult, hash, embedding: reviewEmbedding };
+  }
+
+  return { pass: true, reason: null, hash, embedding: reviewEmbedding };
 }
 
 function checkSpam(reviewData, text) {
