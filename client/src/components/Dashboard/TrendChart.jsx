@@ -39,50 +39,28 @@ export default function TrendChart({
 }) {
   const [mode, setMode] = useState('positive');
 
-  // MOCK DATA FOR HACKATHON DEMO
   const data = useMemo(() => {
-    const weeks = [];
-    // Generate 12 weeks of historical data
-    for (let i = 12; i >= 1; i--) {
-      weeks.push(`2026-W${20 - i}`);
-    }
-    
-    return weeks.map((week, idx) => {
-      const out = { week };
+    if (!weeklyTrends?.length) return [];
+    return weeklyTrends.map((row) => {
+      const out = { week: row.week };
       for (const f of FEATURE_ORDER) {
-        // Base random value around 80% positive
-        let val = 0.7 + (Math.random() * 0.25);
-        
-        // Create a fake spike for battery_life in W17 (negative)
-        if (f === 'battery_life' && mode === 'negative' && week === '2026-W17') {
-          val = 0.95;
-        } else if (f === 'build_quality' && mode === 'negative') {
-          // Sustained design issue for build quality
-          val = 0.6 + (Math.random() * 0.1);
-        } else if (mode === 'negative') {
-          val = 1 - val; // Invert for negative view
-        }
-        
-        // Add some noise
-        val = Math.max(0, Math.min(1, val));
-        out[f] = val;
+        const key = mode === 'positive' ? f : `${f}_negative`;
+        out[f] = row[key] != null ? row[key] : null;
       }
       return out;
     });
-  }, [mode]);
+  }, [weeklyTrends, mode]);
 
   const lines = useMemo(() => {
-    return activeFeature ? [activeFeature] : FEATURE_ORDER;
-  }, [activeFeature]);
+    const base = activeFeature ? [activeFeature] : FEATURE_ORDER;
+    return base.filter((f) => data.some((d) => d[f] != null));
+  }, [data, activeFeature]);
 
   const hintWeeks = useMemo(() => {
-    const hints = [
-      { week: '2026-W17', feature: 'battery_life', pattern: 'batch_spike' },
-      { week: '2026-W14', feature: 'build_quality', pattern: 'design_creep' }
-    ];
+    const hints = timeseriesVisual?.hints || [];
     if (!activeFeature) return hints;
     return hints.filter((h) => h.feature === activeFeature);
-  }, [activeFeature]);
+  }, [timeseriesVisual, activeFeature]);
 
   if (!data.length) {
     return (
@@ -96,7 +74,7 @@ export default function TrendChart({
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-500">
-          {mode === 'positive' ? 'Positive rate' : 'Negative rate'} · embedding-weighted
+          {mode === 'positive' ? 'Share of mentions scored positive' : 'Share of mentions scored negative'} · 4-week rolling window
         </p>
         <div className="flex rounded-lg border border-slate-600/80 bg-slate-950/40 p-0.5 text-xs">
           <button
@@ -169,7 +147,7 @@ export default function TrendChart({
         </ResponsiveContainer>
       </motion.div>
 
-      {timeseriesVisual?.legend && (
+      {hintWeeks.length > 0 && (
         <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
           Yellow dashed: batch / logistics spike · Purple dashed: sustained design-type drift
         </p>

@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { io } from 'socket.io-client';
 import { runDemoPipeline, setGeminiKey, getGeminiKeyStatus } from '../../api';
 import { PRODUCTS } from '../../constants/products';
+import { onSocket } from '../../socket';
 
 /* ── Stage metadata ──────────────────────────────────────────────── */
 const STAGE_META = {
@@ -15,12 +15,10 @@ const STAGE_META = {
   7: { icon: '✉️', color: '#22d3ee', loadText: 'Generating AI follow-up questions…', name: 'Adaptive Feedback' },
 };
 
-const SAMPLE_REVIEW = {
-  product_id: 'prod_001', platform: 'amazon',
-  review_text: 'Sound is great but battery dies in 3 hours ANC on. Box arrived crushed, very disappointed with packaging.',
-  rating: 2, user_id: 'demo_user_1', email: 'judge@example.com', media_type: 'none',
-  timestamp: new Date().toISOString(),
-};
+const SAMPLE_TEXT = 'Sound is great but battery dies in 3 hours ANC on. Box arrived crushed, very disappointed with packaging.';
+const PLATFORM_OPTIONS = [
+  ['amazon', 'Amazon'], ['flipkart', 'Flipkart'], ['jiomart', 'JioMart'], ['brand', 'Brand store'],
+];
 
 function nameForProduct(id) {
   return PRODUCTS.find(p => p.product_id === id)?.name || id;
@@ -50,16 +48,17 @@ function stageSummary(n, st) {
     }
     case 4: {
       const r = st.result || {};
-      return `${r.edges_created ?? '—'} edges created`;
+      return `Would link to ${r.edges_created ?? 0} of ${r.nodes_compared ?? 0} reviews · joins a ${r.cluster_type || 'isolated'} cluster`;
     }
     case 5: {
       const r = st.result || {};
       const spikes = r.spikes?.length ?? 0;
-      return `${spikes} spike${spikes !== 1 ? 's' : ''} detected`;
+      return `${r.weeks_analyzed ?? 0} weeks analysed · ${r.spikes_detected ?? spikes} spike${(r.spikes_detected ?? spikes) !== 1 ? 's' : ''} detected`;
     }
     case 6: {
       const r = st.result || {};
-      return `Health: ${r.health_score ?? '—'} · ${r.insights_updated ?? '—'} insights`;
+      const delta = r.health_before != null && r.health_score != null ? ` (was ${r.health_before})` : '';
+      return `Health with this review: ${r.health_score ?? '—'}${delta} · ${r.insights_updated ?? '—'} issues ranked`;
     }
     case 7: {
       return st.detail || 'Survey dispatched';
@@ -158,15 +157,14 @@ function StageCard({ n, st, surveySummary }) {
 
   // Stage 7 special rendering
   if (n === 7 && isDone) {
-    const sent = st?.status === 'sent' || isDone;
-    const email = st?.respondent_email || '—';
     const features = st?.gemini_feature_focus || [];
-    const showSummary = surveySummary && sent &&
-      (!st?.respondent_email || surveySummary.respondent_email === st.respondent_email);
+    const questions = st?.questions || [];
+    const showSummary = surveySummary && surveySummary.survey_id === st?.survey_id;
+    const badge = st?.delivery === 'email' ? '✉ emailed' : '🔗 link ready';
 
     return (
       <motion.div initial={false}
-        animate={{ opacity: active ? 1 : 0.4, borderColor: active ? `${meta.color}66` : 'rgba(51,65,85,1)' }}
+        animate={{ opacity: 1, borderColor: `${meta.color}66` }}
         transition={{ type: 'spring', stiffness: 260, damping: 22 }}
         className="relative overflow-hidden rounded-xl border bg-slate-900/50 p-4 backdrop-blur-sm">
         <div className="absolute inset-0 opacity-[0.03]" style={{ background: `radial-gradient(circle at top right, ${meta.color}, transparent 70%)` }} />
@@ -179,19 +177,31 @@ function StageCard({ n, st, surveySummary }) {
                 <p className="text-sm font-medium text-white">{meta.name}</p>
               </div>
             </div>
-            <span className="rounded-full border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">✉ delivered</span>
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">{badge}</span>
           </div>
           <div className="mt-3 space-y-2 text-xs text-slate-300">
-            <p><span className="text-slate-500">Sent to:</span> <span className="text-sky-200">{email}</span></p>
+            <p className="text-slate-400">{st?.detail}</p>
             {features.length > 0 && (
-              <p><span className="text-slate-500">AI focus:</span> <span className="text-slate-200">{features.join(', ')}</span></p>
+              <p><span className="text-slate-500">Focus:</span> <span className="text-slate-200">{features.map(f => f.replace(/_/g, ' ')).join(', ')}</span>
+                <span className="text-slate-500"> · questions by {st?.question_source === 'gemini' ? 'Gemini' : 'keyword templates'}</span></p>
+            )}
+            {questions.length > 0 && (
+              <ol className="list-decimal space-y-0.5 pl-4 text-slate-300">
+                {questions.map((q, i) => <li key={i}>{q.question}</li>)}
+              </ol>
+            )}
+            {st?.survey_url && (
+              <a href={st.survey_url} target="_blank" rel="noreferrer"
+                className="inline-block rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-medium text-sky-200 hover:bg-sky-500/20">
+                Open survey as the customer ↗
+              </a>
             )}
             <div className="my-2 border-t border-slate-700/60" />
             {!showSummary && (
               <div className="flex items-center gap-2">
                 <motion.span className="inline-block h-2 w-2 rounded-full bg-sky-400"
                   animate={{ opacity: [0.35, 1, 0.35] }} transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }} />
-                <span className="text-sky-300/90">Awaiting consumer response…</span>
+                <span className="text-sky-300/90">Awaiting the customer's answers…</span>
               </div>
             )}
             {showSummary && (
@@ -248,7 +258,7 @@ function StageCard({ n, st, surveySummary }) {
 }
 
 /* ── Main DemoCenter ─────────────────────────────────────────────── */
-export default function DemoCenter({ onHealthDelta, leaderboard = [], productNames = {} }) {
+export default function DemoCenter({ onHealthDelta, leaderboard = [], productNames = {}, defaultProductId = 'prod_001' }) {
   const [running, setRunning] = useState(false);
   const [stageState, setStageState] = useState({});
   const [doneInfo, setDoneInfo] = useState(null);
@@ -258,6 +268,9 @@ export default function DemoCenter({ onHealthDelta, leaderboard = [], productNam
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [keyConfigured, setKeyConfigured] = useState(null);
   const alertTimeout = useRef(null);
+  const abortRef = useRef(null);
+  const [form, setForm] = useState({ product_id: defaultProductId, platform: 'amazon', rating: 2, review_text: SAMPLE_TEXT });
+  const setField = (k) => (e) => setForm((f) => ({ ...f, [k]: k === 'rating' ? Number(e.target.value) : e.target.value }));
 
   // Check Gemini key status on mount
   useEffect(() => {
@@ -266,22 +279,33 @@ export default function DemoCenter({ onHealthDelta, leaderboard = [], productNam
 
   // Socket.io for survey summaries + new review alerts
   useEffect(() => {
-    const socket = io({ path: '/socket.io', withCredentials: true });
-    socket.on('survey:summary', (data) => setSurveySummary(data));
-    socket.on('review:new', (data) => {
+    const offSummary = onSocket('survey:summary', (data) => setSurveySummary(data));
+    const offReview = onSocket('review:new', (data) => {
       setReviewAlerts(prev => [{ ...data, id: Date.now() + Math.random() }, ...prev].slice(0, 3));
       // Auto-dismiss after 6s
       if (alertTimeout.current) clearTimeout(alertTimeout.current);
       alertTimeout.current = setTimeout(() => setReviewAlerts([]), 6000);
     });
-    return () => socket.disconnect();
+    return () => {
+      offSummary();
+      offReview();
+      if (alertTimeout.current) clearTimeout(alertTimeout.current);
+      abortRef.current?.abort();
+    };
   }, []);
 
   async function run() {
+    if (!form.review_text.trim()) { setError('Write a review first'); return; }
     setRunning(true); setStageState({}); setDoneInfo(null); setError(null); setSurveySummary(null);
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
-      const res = await runDemoPipeline(SAMPLE_REVIEW);
+      const res = await runDemoPipeline(
+        { ...form, user_id: 'demo_user', media_type: 'none', timestamp: new Date().toISOString() },
+        { signal: controller.signal }
+      );
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Demo request failed'); }
 
       const reader = res.body.getReader();
@@ -317,7 +341,7 @@ export default function DemoCenter({ onHealthDelta, leaderboard = [], productNam
           if (eventName === 'error') setError(data?.message || 'Pipeline error');
         }
       }
-    } catch (e) { setError(e.message || 'Failed'); }
+    } catch (e) { if (e.name !== 'AbortError') setError(e.message || 'Failed'); }
     finally { setRunning(false); }
   }
 
@@ -336,7 +360,7 @@ export default function DemoCenter({ onHealthDelta, leaderboard = [], productNam
           <div>
             <h2 className="text-xl font-bold text-white">Demo Center</h2>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              Stream a review through the seven-stage intelligence pipeline in real-time. Each stage lights up with live results — from text normalization to AI-generated diagnostic surveys.
+              Stream any review through the seven-stage pipeline against the live data. The review is not stored; each stage shows what it would do, ending with a follow-up survey you can answer as the customer.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -352,8 +376,29 @@ export default function DemoCenter({ onHealthDelta, leaderboard = [], productNam
           </div>
         </div>
 
+        {/* ── Review input ── */}
+        <div className="mt-6 grid gap-3 rounded-xl border border-slate-700/80 bg-slate-900/40 p-4 md:grid-cols-[1fr_auto]">
+          <textarea value={form.review_text} onChange={setField('review_text')} rows={3} maxLength={2000}
+            aria-label="Review text"
+            className="w-full resize-y rounded-lg border border-slate-600 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500" />
+          <div className="flex flex-wrap gap-2 md:w-48 md:flex-col">
+            <select value={form.product_id} onChange={setField('product_id')} aria-label="Product"
+              className="rounded-lg border border-slate-600 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-200">
+              {PRODUCTS.map(p => <option key={p.product_id} value={p.product_id}>{p.name}</option>)}
+            </select>
+            <select value={form.platform} onChange={setField('platform')} aria-label="Platform"
+              className="rounded-lg border border-slate-600 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-200">
+              {PLATFORM_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            <select value={form.rating} onChange={setField('rating')} aria-label="Rating"
+              className="rounded-lg border border-slate-600 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-200">
+              {[5, 4, 3, 2, 1].map(r => <option key={r} value={r}>{'★'.repeat(r)} ({r})</option>)}
+            </select>
+          </div>
+        </div>
+
         {/* ── Controls ── */}
-        <div className="mt-6 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button type="button" onClick={run} disabled={running}
             className="rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-sky-900/40 transition hover:shadow-sky-800/60 disabled:opacity-50">
             {running ? 'Running pipeline…' : '▶ Run live pipeline demo'}
@@ -397,7 +442,7 @@ export default function DemoCenter({ onHealthDelta, leaderboard = [], productNam
         {/* ── Mini leaderboard ── */}
         {leaderboard.length > 0 && (
           <div className="mt-10 rounded-xl border border-slate-700 bg-slate-900/30 p-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Mini leaderboard (live from /dashboard/all)</p>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Leaderboard (live)</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {leaderboard.map((row, i) => (
                 <motion.div key={row.product_id} initial={{ opacity: 0, y: 6 }} whileInView={{ opacity: 1, y: 0 }}

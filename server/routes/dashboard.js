@@ -1,9 +1,9 @@
 const express = require('express');
-const { Op } = require('sequelize');
-const { Review, GraphNode, GraphEdge, Insight } = require('../models');
 const {
   getCache,
   getLeaderboardCache,
+  setCache,
+  setLeaderboardCache,
   buildDashboard,
   buildLeaderboard,
 } = require('../utils/dashboardCache');
@@ -24,6 +24,7 @@ router.get('/all', async (req, res) => {
 
     // Fallback: live computation
     const leaderboard = await buildLeaderboard();
+    setLeaderboardCache(leaderboard);
     return res.json(leaderboard);
   } catch (err) {
     console.error('Dashboard all error:', err);
@@ -50,6 +51,7 @@ router.get('/:productId', async (req, res) => {
 
     // Fallback: live computation (handles platform filter too)
     const data = await buildDashboard(productId, platform || undefined);
+    if (!platform) setCache(productId, data);
     return res.json(data);
   } catch (err) {
     console.error('Dashboard error:', err);

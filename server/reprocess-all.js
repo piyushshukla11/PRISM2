@@ -4,6 +4,7 @@
  */
 require('dotenv').config();
 
+const sequelize = require('./config/db');
 const { Review, GraphNode, GraphEdge, Insight, Alert } = require('./models');
 const embeddings = require('./pipeline/embeddings');
 const extract = require('./pipeline/extract');
@@ -12,6 +13,7 @@ const timeseries = require('./pipeline/timeseries');
 const confidence = require('./pipeline/confidence');
 
 async function main() {
+  await sequelize.sync();
   console.log('[Reprocess] Loading embedding model…');
   await embeddings.initialize();
 

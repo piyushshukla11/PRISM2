@@ -1,7 +1,6 @@
 const express = require('express');
 const axios = require('axios');
-const { Survey } = require('../models');
-const { Review } = require('../models');
+const { Survey, Review } = require('../models');
 const { buildSurveyFormHtml } = require('../utils/mailer');
 const { getProductName } = require('../utils/productCatalog');
 const { emitSurveySummary } = require('../utils/socket');
@@ -21,18 +20,27 @@ Write a 2-sentence summary of what the customer confirmed about their experience
 and one specific actionable recommendation for the company.
 Be direct and specific. No filler phrases.`;
 
+  const fallback = `Customer answers: ${qaLines.replace(/\n+/g, ' ').slice(0, 600)}. Recommendation: review these responses with the ${productName} team.`;
   const key = process.env.GEMINI_API_KEY;
-  if (!key) {
-    return 'Summary unavailable (GEMINI_API_KEY not set). Recommendation: review the survey responses manually.';
-  }
+  if (!key) return fallback;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`;
-  const response = await axios.post(
-    url,
-    { contents: [{ parts: [{ text: prompt }] }] },
-    { timeout: 30000 }
-  );
-  return (response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+    const response = await axios.post(
+      url,
+      { contents: [{ parts: [{ text: prompt }] }] },
+      { timeout: 30000, headers: { 'x-goog-api-key': key } }
+    );
+    return (response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim() || fallback;
+  } catch (err) {
+    // A Gemini outage must not lose the customer's answers.
+    console.warn('[Survey] Gemini summary failed:', err.message);
+    return fallback;
+  }
+}
+
+function page(title, body) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:sans-serif;padding:24px">${body}</body></html>`;
 }
 
 router.get('/:surveyId', async (req, res) => {
@@ -42,7 +50,11 @@ router.get('/:surveyId', async (req, res) => {
       return res.status(404).send('Survey not found');
     }
     const productName = getProductName(survey.product_id);
-    const html = buildSurveyFormHtml(survey.survey_id, productName, survey.questions);
+    if (survey.status === 'responded') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(page('Thanks', 'You have already answered this survey. Thank you!'));
+    }
+    const html = buildSurveyFormHtml(survey.survey_id, productName, survey.questions, { baseUrl: '' });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     return res.send(html);
   } catch (err) {
@@ -57,9 +69,14 @@ router.post('/respond/:surveyId', async (req, res) => {
     if (!survey) {
       return res.status(404).send('Survey not found');
     }
+    if (survey.status === 'responded') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.status(409).send(page('Thanks', 'You have already answered this survey. Thank you!'));
+    }
 
-    const answers = [req.body.q0, req.body.q1, req.body.q2, req.body.q3].map((a) =>
-      a == null ? '' : String(a)
+    const body = req.body || {};
+    const answers = [body.q0, body.q1, body.q2, body.q3].map((a) =>
+      a == null ? '' : String(a).slice(0, 1000)
     );
     const questions = survey.questions || [];
 
@@ -86,9 +103,7 @@ router.post('/respond/:surveyId', async (req, res) => {
     });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.send(
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Thanks</title></head><body style="font-family:sans-serif;padding:24px">Thanks for your feedback. You can close this tab.</body></html>'
-    );
+    return res.send(page('Thanks', 'Thanks for your feedback. You can close this tab.'));
   } catch (err) {
     console.error('[Survey POST]', err);
     return res.status(500).send('Error saving response');

@@ -118,14 +118,15 @@
       Seed reviews for <code>prod_004</code> include a <strong>one-week surge</strong> on delivery/packaging (batch-style) and a <strong>multi-week climb</strong> on build-quality wording (design-style).
     </p>
   </main>
+  <script src="./config.js"></script>
   <script>
-    const API = 'http://localhost:5000/api';
+    const API = window.PRISM_API_BASE;
     let chart;
 
     async function login() {
       const employee_id = document.getElementById('emp').value.trim();
       const password = document.getElementById('pw').value;
-      const res = await fetch(API.replace('/api', '') + '/api/auth/login', {
+      const res = await fetch(API + '/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

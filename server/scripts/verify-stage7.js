@@ -4,7 +4,7 @@
  *
  * Usage:
  *   cd server
- *   $env:GEMINI_API_KEY="your-key"; node scripts/verify-stage7.js [recipient@email.com]
+ *   GEMINI_API_KEY=your-key node scripts/verify-stage7.js recipient@email.com
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
@@ -46,11 +46,11 @@ Return ONLY a valid JSON array, no markdown, no explanation:
     throw new Error('Set GEMINI_API_KEY in .env or environment');
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const response = await axios.post(
     url,
     { contents: [{ parts: [{ text: prompt }] }] },
-    { timeout: 60000 }
+    { timeout: 60000, headers: { 'x-goog-api-key': key } }
   );
   const text = response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   const cleaned = stripCodeFences(text);
@@ -89,7 +89,11 @@ async function trySendEmail(to, questions) {
 }
 
 async function main() {
-  const to = process.argv[2] || process.env.TEST_SURVEY_TO || 'utkarshkumartiwari999@gmail.com';
+  const to = process.argv[2] || process.env.TEST_SURVEY_TO;
+  if (!to) {
+    console.error('Usage: node scripts/verify-stage7.js <recipient@email.com>  (or set TEST_SURVEY_TO)');
+    process.exit(1);
+  }
 
   console.log('Model:', GEMINI_MODEL);
   const productName = 'Paralink Nord 3 Pro';

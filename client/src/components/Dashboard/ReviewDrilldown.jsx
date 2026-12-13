@@ -3,53 +3,34 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { fetchReviews } from '../../api';
 import { labelFeature } from '../../constants/features';
 
-export default function ReviewDrilldown({ productId, activeFeature }) {
+export default function ReviewDrilldown({ productId, activeFeature, platform, refreshKey = 0 }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(null);
 
-  // MOCK DATA FOR DEMO
-  const generateMockReviews = (feature) => {
-    const mockReviews = [];
-    for (let i = 0; i < 12; i++) {
-      mockReviews.push({
-        id: `mock_rev_${i}`,
-        platform: ['Amazon', 'Flipkart', 'JioMart', 'Brand Store'][Math.floor(Math.random() * 4)],
-        rating: Math.random() > 0.5 ? 5 : 1,
-        timestamp: new Date(Date.now() - Math.random() * 10000000000).toISOString(),
-        review_text: feature === 'battery_life' 
-          ? "The battery drains incredibly fast, I have to charge it every hour."
-          : feature === 'build_quality'
-          ? "Plastic feels very cheap and flimsy compared to the previous model."
-          : "Overall experience is decent, but could definitely be improved in certain areas."
-      });
-    }
-    return { reviews: mockReviews, total: 245 };
-  };
-
   useEffect(() => {
     setPage(1);
-  }, [productId, activeFeature]);
+  }, [productId, activeFeature, platform]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchReviews(productId, { page, limit: 12, feature: activeFeature || undefined })
+    fetchReviews(productId, { page, limit: 12, feature: activeFeature || undefined, platform: platform || undefined })
       .then(async (res) => {
         if (!res.ok) throw new Error('Failed to load reviews');
         return res.json();
       })
       .then((j) => {
         if (!cancelled) {
-          setData(j?.reviews?.length ? j : generateMockReviews(activeFeature));
+          setData(j);
           setErr(null);
         }
       })
       .catch((e) => {
         if (!cancelled) {
-          setData(generateMockReviews(activeFeature));
-          setErr(null);
+          setData(null);
+          setErr(e.message);
         }
       })
       .finally(() => {
@@ -58,7 +39,7 @@ export default function ReviewDrilldown({ productId, activeFeature }) {
     return () => {
       cancelled = true;
     };
-  }, [productId, page, activeFeature]);
+  }, [productId, page, activeFeature, platform, refreshKey]);
 
   const totalPages = data ? Math.max(1, Math.ceil((data.total || 0) / 12)) : 1;
 
@@ -99,8 +80,27 @@ export default function ReviewDrilldown({ productId, activeFeature }) {
                   <span>{r.rating}★</span>
                   <span>·</span>
                   <span>{r.timestamp ? new Date(r.timestamp).toLocaleDateString() : ''}</span>
+                  {activeFeature && r.features?.[activeFeature] && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] ${
+                        r.features[activeFeature].sentiment === 'negative'
+                          ? 'bg-red-500/15 text-red-300'
+                          : 'bg-emerald-500/15 text-emerald-300'
+                      }`}
+                    >
+                      {r.features[activeFeature].sentiment}
+                    </span>
+                  )}
+                  {r.status === 'flagged' && (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300" title={r.flag_reason || ''}>
+                      flagged
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 text-slate-200">{r.review_text || r.transcript || '—'}</p>
+                {r.transcript && r.review_text && r.transcript !== r.review_text && (
+                  <p className="mt-0.5 text-[11px] italic text-slate-500">{r.transcript}</p>
+                )}
               </li>
             ))}
           </motion.ul>
