@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --watch index.js",
     "start": "node index.js",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "reprocess": "node reprocess-all.js",
     "ingest:all": "node bulk-ingest.js",
     "ingest:all:fresh": "node bulk-ingest.js --fresh",
