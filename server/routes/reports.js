@@ -11,9 +11,12 @@ const router = express.Router();
  */
 router.post('/generate', async (req, res) => {
   try {
-    const { product_id, platform = 'all' } = req.body;
-    if (!product_id) {
+    const { product_id, platform = 'all' } = req.body || {};
+    if (typeof product_id !== 'string' || !/^[\w-]{1,64}$/.test(product_id)) {
       return res.status(400).json({ error: 'product_id is required' });
+    }
+    if (!['all', 'amazon', 'flipkart', 'jiomart', 'brand'].includes(platform)) {
+      return res.status(400).json({ error: 'Invalid platform' });
     }
 
     const reportId = uuidv4();

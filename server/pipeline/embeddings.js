@@ -1,12 +1,20 @@
 /**
  * Embedding utility — loads all-MiniLM-L6-v2 via @xenova/transformers.
- * Computes feature anchor embeddings once at startup, caches in memory.
- * Exposes embed() for per-review embedding and cosineSimilarity() for comparison.
+ * The model loads once (at startup or on first use) and the feature anchor embeddings are
+ * cached in memory. Exposes embed() for per-review embedding and cosineSimilarity().
+ * Set EMBEDDINGS_DISABLED=true to run the pipeline in keyword-only mode (tests, small hosts).
  */
 
-let pipeline = null;
+const os = require('os');
+const path = require('path');
+
 let embedder = null;
+let initPromise = null;
+let lastInitFailure = 0;
 const anchorEmbeddings = {};
+
+/** After a failed model load, wait this long before trying again (each attempt may hit the network). */
+const INIT_RETRY_MS = 60 * 1000;
 
 const FEATURE_ANCHORS = {
   battery_life:     'battery life, charging speed, how long the battery lasts',
@@ -31,39 +39,68 @@ const MAX_DETECTED_FEATURES = 6;
 const SOFT_MIN_SIM = 0.26;
 const SOFT_MAX_FEATURES = 3;
 
-async function initialize() {
-  if (embedder) return;
-
+async function loadModel() {
   // Dynamic import for ESM module
-  const { pipeline: tfPipeline } = await import('@xenova/transformers');
-  pipeline = tfPipeline;
-  embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+  const transformers = await import('@xenova/transformers');
+  // The package's default cache lives inside node_modules, which is read-only on serverless hosts.
+  if (process.env.TRANSFORMERS_CACHE) {
+    transformers.env.cacheDir = process.env.TRANSFORMERS_CACHE;
+  } else if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    transformers.env.cacheDir = path.join(os.tmpdir(), 'transformers-cache');
+  }
+  const model = await transformers.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
 
   // Pre-compute anchor embeddings
   for (const [feature, text] of Object.entries(FEATURE_ANCHORS)) {
-    const output = await embedder(text, { pooling: 'mean', normalize: true });
+    const output = await model(text, { pooling: 'mean', normalize: true });
     anchorEmbeddings[feature] = Array.from(output.data);
   }
-
+  embedder = model;
   console.log(`[Embeddings] Cached ${Object.keys(anchorEmbeddings).length} feature anchors`);
 }
 
-async function embed(text) {
-  if (!embedder) {
-    throw new Error('Embedding model not initialized. Call initialize() first.');
+/**
+ * Load the model once. Concurrent callers share the same load; a failed load is retried at
+ * most once per INIT_RETRY_MS so an offline server does not stall every review.
+ */
+function initialize() {
+  if (embedder) return Promise.resolve();
+  if (process.env.EMBEDDINGS_DISABLED === 'true') {
+    return Promise.reject(new Error('Embedding model disabled (EMBEDDINGS_DISABLED=true)'));
   }
+  if (!initPromise) {
+    if (Date.now() - lastInitFailure < INIT_RETRY_MS) {
+      return Promise.reject(new Error('Embedding model unavailable (last load failed recently)'));
+    }
+    initPromise = loadModel().catch((err) => {
+      lastInitFailure = Date.now();
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
+function isReady() {
+  return !!embedder;
+}
+
+async function embed(text) {
+  if (!embedder) await initialize();
   const output = await embedder(text, { pooling: 'mean', normalize: true });
   return Array.from(output.data);
 }
 
 function cosineSimilarity(a, b) {
+  if (!a || !b || a.length !== b.length) return 0;
   let dot = 0, magA = 0, magB = 0;
   for (let i = 0; i < a.length; i++) {
     dot += a[i] * b[i];
     magA += a[i] * a[i];
     magB += b[i] * b[i];
   }
-  return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+  const denom = Math.sqrt(magA) * Math.sqrt(magB);
+  return denom > 0 ? dot / denom : 0;
 }
 
 /**
@@ -124,6 +161,7 @@ function getFeatureAnchors() {
 
 module.exports = {
   initialize,
+  isReady,
   embed,
   cosineSimilarity,
   detectFeatures,

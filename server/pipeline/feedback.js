@@ -100,7 +100,8 @@ function buildFallbackQuestions(features, normalizedText) {
   ];
 }
 
-async function generateSurveyQuestions(productName, normalizedText, features) {
+/** Questions plus where they came from: 'gemini' or 'fallback' (keyword templates). */
+async function generateSurveyQuestionsWithSource(productName, normalizedText, features) {
   const featureKeys = Object.keys(features || {});
   const featureDetails = featureKeys.map(k => {
     const f = features[k];
@@ -134,34 +135,43 @@ Return ONLY valid JSON array, no markdown:
   {"question": "...", "type": "rating"}
 ]`;
 
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) {
-    return buildFallbackQuestions(features, normalizedText);
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  const fallback = () => ({ questions: buildFallbackQuestions(features, normalizedText), source: 'fallback' });
+  if (!key || key.startsWith('your-')) {
+    return fallback();
   }
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
     const response = await axios.post(
       url,
       { contents: [{ parts: [{ text: prompt }] }] },
-      { timeout: 30000 }
+      { timeout: 30000, headers: { 'x-goog-api-key': key } }
     );
     const text = response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     const cleaned = stripCodeFences(text);
     const parsed = JSON.parse(cleaned);
     if (!Array.isArray(parsed) || parsed.length < 4) {
-      return buildFallbackQuestions(features, normalizedText);
+      return fallback();
     }
     const expectedTypes = ['text', 'yesno', 'text', 'rating'];
     const four = parsed.slice(0, 4).map((q, i) => ({
-      question: String(q.question || `Question ${i + 1}`).slice(0, 500),
-      type: q.type || expectedTypes[i],
+      question: String(q?.question || `Question ${i + 1}`).slice(0, 500),
+      type: ['text', 'yesno', 'rating'].includes(q?.type) ? q.type : expectedTypes[i],
     }));
-    return four;
+    return { questions: four, source: 'gemini' };
   } catch (err) {
     console.warn(`[Stage 7] Gemini question generation failed: ${err.message}`);
-    return buildFallbackQuestions(features, normalizedText);
+    return fallback();
   }
+}
+
+async function generateSurveyQuestions(productName, normalizedText, features) {
+  return (await generateSurveyQuestionsWithSource(productName, normalizedText, features)).questions;
+}
+
+function smtpConfigured() {
+  return !!((process.env.SMTP_USER || '').trim() && (process.env.SMTP_PASS || '').trim());
 }
 
 function looksLikeEmail(s) {
@@ -213,25 +223,55 @@ function runAdaptiveFeedback(ctx) {
 }
 
 /**
- * Demo Center: metadata for SSE (no DB write / no email).
+ * Demo Center Stage 7: generate the follow-up survey and store it, so it can be answered from
+ * the returned link (the answer arrives on Socket.io as survey:summary). The survey is also
+ * emailed when SMTP is configured and the review carries a real address.
  */
 async function buildDemoStage7Payload(review, normalizeResult, extractResult) {
   const features = extractResult.features || {};
   const normalizedText = normalizeResult.normalized_text || review.review_text || '';
   const productName = getProductName(review.product_id);
-  const email =
-    pickRespondentEmail(review.user_id, review.email) || 'judge@example.com';
+  const email = pickRespondentEmail(review.user_id, review.email);
 
-  await generateSurveyQuestions(productName, normalizedText, features);
+  const { questions, source } = await generateSurveyQuestionsWithSource(productName, normalizedText, features);
+  const surveyId = uuidv4();
+  await Survey.create({
+    survey_id: surveyId,
+    review_id: review.id || `demo-${surveyId}`,
+    product_id: review.product_id,
+    respondent_email: email || 'demo-center',
+    questions,
+    status: 'pending',
+  });
 
-  const featureKeys = Object.keys(features);
+  let delivery = 'link';
+  let detail = 'Survey ready: open the link to answer it as the customer.';
+  const deliverable = email && !/@example\.(com|org|net)$/i.test(email);
+  if (deliverable && smtpConfigured()) {
+    try {
+      await sendSurveyEmail(email, surveyId, productName, questions);
+      delivery = 'email';
+      detail = `Survey emailed to ${email}.`;
+    } catch (err) {
+      console.warn('[Stage 7] Demo survey email failed:', err.message);
+      detail = `Email to ${email} failed (${err.message}); answer via the link instead.`;
+    }
+  } else if (deliverable) {
+    detail = 'SMTP is not configured, so no email was sent: answer via the link.';
+  }
+
   return {
     stage: 7,
     name: 'Adaptive Feedback',
-    status: 'sent',
-    detail: `Survey emailed to ${email}. Awaiting response...`,
+    status: 'done',
+    delivery,
+    detail,
+    survey_id: surveyId,
+    survey_url: `/api/survey/${surveyId}`,
     respondent_email: email,
-    gemini_feature_focus: featureKeys,
+    questions,
+    question_source: source,
+    gemini_feature_focus: Object.keys(features),
   };
 }
 
@@ -245,6 +285,8 @@ module.exports = {
   runAdaptiveFeedback,
   executeAdaptiveFeedback,
   generateSurveyQuestions,
+  generateSurveyQuestionsWithSource,
+  smtpConfigured,
   pickRespondentEmail,
   getProductName,
   buildDemoStage7Payload,

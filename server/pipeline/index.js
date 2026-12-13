@@ -8,6 +8,7 @@ const { Alert } = require('../models');
 const { v4: uuidv4 } = require('uuid');
 const { emitAlert, emitReviewProcessed } = require('../utils/socket');
 const { invalidateProduct } = require('../utils/dashboardCache');
+const { getWeekString } = require('../utils/weeks');
 
 const normalize = require('./normalize');
 const trust = require('./trust');
@@ -17,7 +18,7 @@ const timeseries = require('./timeseries');
 const confidence = require('./confidence');
 const feedback = require('./feedback');
 
-async function runPipeline(reviewId, options = {}) {
+async function runPipelineNow(reviewId, options = {}) {
   const review = await Review.findByPk(reviewId);
   if (!review) throw new Error(`Review ${reviewId} not found`);
 
@@ -58,6 +59,8 @@ async function runPipeline(reviewId, options = {}) {
           console.log(`[Pipeline] Stage 7 scheduled (post-flag) — survey email to ${respondentEmail}`);
         }
       }
+      await invalidateProduct(review.product_id).catch(() => {});
+      emitReviewProcessed({ review_id: reviewId, product_id: review.product_id, status: 'flagged', reason: trustResult.reason });
       return;
     }
     console.log(`[Pipeline] Stage 2 done — passed trust filter`);
@@ -79,8 +82,10 @@ async function runPipeline(reviewId, options = {}) {
     const tsResult = await timeseries.process(review.product_id);
     console.log(`[Pipeline] Stage 5 done — ${tsResult.spikes.length} spikes detected`);
 
-    // Check for alerts (spike threshold crossed)
-    for (const spike of tsResult.spikes) {
+    // Alert when the current week crosses the spike threshold (docs/INSIGHTS.md). Backfilled
+    // reviews for past weeks update the trends but do not raise live alerts.
+    const currentWeek = getWeekString(new Date());
+    for (const spike of tsResult.spikes.filter((s) => s.week === currentWeek)) {
       const existingAlert = await Alert.findOne({
         where: { product_id: review.product_id, feature: spike.feature },
         order: [['triggered_at', 'DESC']],
@@ -125,8 +130,8 @@ async function runPipeline(reviewId, options = {}) {
 
     console.log(`[Pipeline] Complete for review ${reviewId}`);
 
-    // Invalidate dashboard cache for this product (async rebuild)
-    invalidateProduct(review.product_id).catch(() => {});
+    // Rebuild dashboard cache for this product (before the next queued review starts)
+    await invalidateProduct(review.product_id).catch(() => {});
 
     // Emit real-time processed event for Demo Center
     emitReviewProcessed({
@@ -140,6 +145,18 @@ async function runPipeline(reviewId, options = {}) {
     // Still invalidate cache on error so stale data doesn't linger
     invalidateProduct(review.product_id).catch(() => {});
   }
+}
+
+/**
+ * Reviews are processed one at a time: stages 4–6 read and rewrite the whole product graph,
+ * so concurrent runs would race (lost edges, stale clusters, an older cache rebuild
+ * overwriting a newer one).
+ */
+let queue = Promise.resolve();
+function runPipeline(reviewId, options = {}) {
+  const run = queue.then(() => runPipelineNow(reviewId, options));
+  queue = run.catch(() => {});
+  return run;
 }
 
 module.exports = runPipeline;
