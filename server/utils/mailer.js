@@ -18,11 +18,13 @@ function escapeHtml(s) {
  * @param {string} surveyId
  * @param {string} productName
  * @param {Array<{question:string,type:string}>} questions
+ * @param {{ baseUrl?: string }} [options] form action base ('' = same origin)
  */
-function buildSurveyFormHtml(surveyId, productName, questions) {
-  const base = getBaseUrl();
+function buildSurveyFormHtml(surveyId, productName, questions, { baseUrl } = {}) {
+  // Emails need an absolute URL; the browser page posts back to wherever it was served from.
+  const base = baseUrl !== undefined ? baseUrl : getBaseUrl();
   const action = `${base}/api/survey/respond/${surveyId}`;
-  const q = questions.slice(0, 4);
+  const q = (Array.isArray(questions) ? questions : []).slice(0, 4);
   while (q.length < 4) {
     q.push({ question: 'Additional feedback', type: 'text' });
   }

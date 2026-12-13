@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo, useLayoutEffect } from 'react';
 import * as d3 from 'd3';
 import { motion, AnimatePresence } from 'framer-motion';
-import { FEATURE_COLORS, FEATURE_ORDER, labelFeature } from '../../constants/features';
+import { FEATURE_COLORS, labelFeature } from '../../constants/features';
 
 function sentimentColor(s) {
   const t = (s || '').toLowerCase();
@@ -28,38 +28,8 @@ export default function GraphNetwork({ graphData, activeFeature, height = 360 })
   }, [height]);
 
   const { nodes, links } = useMemo(() => {
-    // MOCK DATA FOR DEMO
-    const demoNodes = [];
-    const demoEdges = [];
-    
-    // Create 45 random nodes
-    for (let i = 0; i < 45; i++) {
-      const feature = FEATURE_ORDER[Math.floor(Math.random() * FEATURE_ORDER.length)];
-      demoNodes.push({
-        id: `node_${i}`,
-        feature: feature,
-        sentiment: Math.random() > 0.4 ? 'Positive' : 'Negative',
-        features: [feature],
-        week: '2026-W16'
-      });
-    }
-
-    // Create realistic clustered edges
-    for (let i = 0; i < demoNodes.length; i++) {
-      for (let j = i + 1; j < demoNodes.length; j++) {
-        if (Math.random() > 0.85 || (demoNodes[i].feature === demoNodes[j].feature && Math.random() > 0.5)) {
-          demoEdges.push({
-            source: demoNodes[i].id,
-            target: demoNodes[j].id,
-            weight: 0.2 + (Math.random() * 0.8)
-          });
-        }
-      }
-    }
-
-    const rawNodes = graphData?.nodes?.length ? graphData.nodes : demoNodes;
-    const rawEdges = graphData?.edges?.length ? graphData.edges : demoEdges;
-    
+    const rawNodes = graphData?.nodes || [];
+    const rawEdges = graphData?.edges || [];
     const filtered = activeFeature
       ? rawNodes.filter((n) => {
           const tags = Array.isArray(n.features) ? n.features : [];
@@ -79,12 +49,12 @@ export default function GraphNetwork({ graphData, activeFeature, height = 360 })
   useEffect(() => {
     const svgEl = ref.current;
     if (!svgEl || !nodes.length) {
-      if (svgEl) svgEl.innerHTML = '';
+      if (svgEl) d3.select(svgEl).selectAll('g').remove();
       return;
     }
 
     const svg = d3.select(svgEl);
-    svg.selectAll('*').remove();
+    svg.selectAll('g').remove();
 
     const gRoot = svg.append('g');
 
@@ -182,31 +152,33 @@ export default function GraphNetwork({ graphData, activeFeature, height = 360 })
     };
   }, [nodes, links, width, height, activeFeature]);
 
-  if (!nodes.length) {
-    return (
-      <div className="panel flex h-[360px] items-center justify-center p-6 text-sm text-slate-500">
-        <div className="max-w-sm text-center">
-          <p className="font-medium text-slate-400">No graph nodes yet</p>
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">
-            Ingest reviews through the simulation pages or wait for the pipeline to finish processing. Nodes appear
-            here with embedding-based links.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div ref={wrapRef} className="panel relative overflow-hidden p-0">
       <div className="flex items-start justify-between gap-4 border-b border-slate-700/60 bg-slate-950/30 px-4 py-3">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-wider text-sky-400/90">Graph</p>
           <h3 className="text-sm font-semibold text-slate-100">Semantic similarity network</h3>
-          <p className="mt-0.5 text-xs text-slate-500">Drag nodes · scroll to zoom · stroke ∝ edge weight</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {nodes.length} reviews · {links.length} links · drag nodes · scroll to zoom · fill = sentiment, ring = topic
+          </p>
         </div>
       </div>
+      {!nodes.length && (
+        <div className="flex h-[360px] items-center justify-center p-6 text-sm text-slate-500">
+          <div className="max-w-sm text-center">
+            <p className="font-medium text-slate-400">
+              {activeFeature ? `No reviews tagged ${labelFeature(activeFeature)}` : 'No graph nodes yet'}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-500">
+              Ingest reviews through the simulation pages or wait for the pipeline to finish processing. Nodes appear
+              here with embedding-based links.
+            </p>
+          </div>
+        </div>
+      )}
       <svg
         ref={ref}
+        style={{ display: nodes.length ? 'block' : 'none' }}
         width={width}
         height={height}
         className="mx-auto block touch-none bg-[#0b1220]"

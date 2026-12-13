@@ -47,7 +47,7 @@ const FEATURE_PATTERNS = {
 /** Extra regex per product_id — nudges domain vocabulary into the right feature buckets. */
 const PRODUCT_HINTS = {
   prod_001: [
-    [/\b(earbuds?|tws|earphones?|buds?|anc)\b/i, 'performance'],
+    [/\b(earbuds?|tws|earphones?|buds?|anc|sound|audio|bass|treble|mic|call quality)\b/i, 'performance'],
     [/\b(case|charging case|ear\s*tip)\b/i, 'build_quality'],
   ],
   prod_002: [
@@ -93,6 +93,14 @@ function detectKeywordFeatures(text, productId) {
   return matches;
 }
 
+/** True when `text` contains a keyword (or product-specific hint) for `feature`. */
+function matchesFeature(text, feature, productId) {
+  if (!text || typeof text !== 'string') return false;
+  const lower = text.toLowerCase();
+  if ((FEATURE_PATTERNS[feature] || []).some((re) => re.test(lower))) return true;
+  return (PRODUCT_HINTS[productId] || []).some(([re, feat]) => feat === feature && re.test(lower));
+}
+
 /**
  * Merge embedding + keyword matches; take max similarity per feature.
  * Sort keys by similarity descending for stable ordering.
@@ -126,6 +134,7 @@ function mergeFeatureMatches(embeddingMatches, keywordMatches, maxFeatures = 6) 
 
 module.exports = {
   detectKeywordFeatures,
+  matchesFeature,
   mergeFeatureMatches,
   KEYWORD_BASE_SCORE,
 };

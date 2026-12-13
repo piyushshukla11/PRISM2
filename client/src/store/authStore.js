@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import { getSession, login as apiLogin, logout as apiLogout, register as apiRegister } from '../api';
+import {
+  getSession,
+  login as apiLogin,
+  logout as apiLogout,
+  register as apiRegister,
+  onUnauthorized,
+} from '../api';
+
+const NETWORK_ERROR = 'Cannot reach the PRISM server. Is the backend running?';
 
 export const useAuthStore = create((set) => ({
   isAuthenticated: false,
@@ -30,38 +38,59 @@ export const useAuthStore = create((set) => ({
 
   login: async (employeeId, password) => {
     set({ loginError: null });
-    const res = await apiLogin(employeeId, password);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      set({ loginError: data.error || 'Authentication Failed' });
+    try {
+      const res = await apiLogin(employeeId, password);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        set({ loginError: data.error || 'Authentication Failed' });
+        return false;
+      }
+      set({
+        isAuthenticated: true,
+        employeeId: data.employee_id || employeeId,
+        loginError: null,
+      });
+      return true;
+    } catch {
+      set({ loginError: NETWORK_ERROR });
       return false;
     }
-    set({
-      isAuthenticated: true,
-      employeeId: data.employee_id || employeeId,
-      loginError: null,
-    });
-    return true;
   },
 
   logout: async () => {
-    await apiLogout();
+    try {
+      await apiLogout();
+    } catch {
+      /* clear the local session anyway */
+    }
     set({ isAuthenticated: false, employeeId: null });
   },
 
   register: async (employeeId, fullName, email, password) => {
     set({ registerError: null });
-    const res = await apiRegister(employeeId, fullName, email, password);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      set({ registerError: data.error || 'Registration failed.' });
+    try {
+      const res = await apiRegister(employeeId, fullName, email, password);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        set({ registerError: data.error || 'Registration failed.' });
+        return false;
+      }
+      set({
+        isAuthenticated: true,
+        employeeId: data.employee_id || employeeId,
+        registerError: null,
+      });
+      return true;
+    } catch {
+      set({ registerError: NETWORK_ERROR });
       return false;
     }
-    set({
-      isAuthenticated: true,
-      employeeId: data.employee_id || employeeId,
-      registerError: null,
-    });
-    return true;
   },
 }));
+
+// An expired session anywhere in the app sends the user back to the sign-in page.
+onUnauthorized(() => {
+  if (useAuthStore.getState().isAuthenticated) {
+    useAuthStore.setState({ isAuthenticated: false, employeeId: null, loginError: 'Your session expired. Please sign in again.' });
+  }
+});

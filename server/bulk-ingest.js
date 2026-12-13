@@ -16,7 +16,7 @@ const vm = require('vm');
 const { v4: uuidv4 } = require('uuid');
 
 const sequelize = require('./config/db');
-const { Review, GraphNode, GraphEdge, Insight, Alert } = require('./models');
+const { Review, GraphNode, GraphEdge, Insight, Alert, Survey } = require('./models');
 const embeddings = require('./pipeline/embeddings');
 const runPipeline = require('./pipeline');
 
@@ -34,11 +34,12 @@ function loadSeedReviews() {
 }
 
 async function wipeAll() {
-  console.log('[ingest] Wiping graph, insights, alerts, reviews…');
+  console.log('[ingest] Wiping graph, insights, alerts, surveys, reviews…');
   await GraphEdge.destroy({ where: {} });
   await GraphNode.destroy({ where: {} });
   await Insight.destroy({ where: {} });
   await Alert.destroy({ where: {} });
+  await Survey.destroy({ where: {} });
   await Review.destroy({ where: {} });
   console.log('[ingest] Tables cleared.');
 }
@@ -53,7 +54,7 @@ async function main() {
   }
   console.log(`[ingest] Loaded ${rows.length} seed reviews from simulation/reviews-data.js`);
 
-  await sequelize.authenticate();
+  await sequelize.sync();
   console.log('[ingest] Loading embedding model (one-time)…');
   await embeddings.initialize();
 

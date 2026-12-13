@@ -3,6 +3,7 @@
  * Weekly sentiment aggregation, trend detection, spike flags, what_changed_this_week.
  */
 const { Review } = require('../models');
+const { getWeekString } = require('../utils/weeks');
 
 const FEATURE_NAMES = [
   'battery_life', 'packaging', 'build_quality', 'customer_support',
@@ -10,13 +11,8 @@ const FEATURE_NAMES = [
 ];
 
 const SPIKE_THRESHOLD = 0.60; // >60% negative in any single week triggers spike
-
-function getWeekString(date) {
-  const d = new Date(date);
-  const yearStart = new Date(d.getFullYear(), 0, 1);
-  const weekNo = Math.ceil(((d - yearStart) / 86400000 + yearStart.getDay() + 1) / 7);
-  return `${d.getFullYear()}-W${String(weekNo).padStart(2, '0')}`;
-}
+/** A week needs this many mentions of a feature before its negative rate can count as a spike. */
+const MIN_SPIKE_MENTIONS = 3;
 
 async function processTimeSeries(productId) {
   const reviews = await Review.findAll({
@@ -63,8 +59,8 @@ async function processTimeSeries(productId) {
         weekEntry[feature] = +positiveRate.toFixed(2);
 
         // Spike detection
-        if (negativeRate > SPIKE_THRESHOLD) {
-          spikes.push({ week, feature, negative_rate: +negativeRate.toFixed(2) });
+        if (negativeRate > SPIKE_THRESHOLD && total >= MIN_SPIKE_MENTIONS) {
+          spikes.push({ week, feature, negative_rate: +negativeRate.toFixed(2), mentions: total });
         }
       } else {
         weekEntry[feature] = null;
@@ -109,9 +105,10 @@ async function processDemo(productId) {
   return {
     weeks_analyzed: result.weeklyTrends.length,
     spikes_detected: result.spikes.length,
+    spikes: result.spikes.slice(-5),
     what_changed: result.whatChanged,
     trends: result.trendDirection,
   };
 }
 
-module.exports = { process: processTimeSeries, processDemo };
+module.exports = { process: processTimeSeries, processDemo, SPIKE_THRESHOLD, MIN_SPIKE_MENTIONS };

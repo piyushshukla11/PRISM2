@@ -2,12 +2,19 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { User } = require('../models');
-const { EMPLOYEE_ID, PASSWORD } = require('../config/auth.config');
+const { EMPLOYEE_ID, PASSWORD, SESSION_MS, jwtSecret, cookieOptions } = require('../config/auth.config');
 const authMiddleware = require('../middleware/authMiddleware');
 
 const router = express.Router();
 const SALT_ROUNDS = 10;
-const JWT_SECRET = process.env.JWT_SECRET || 'prism-hackathon-secret-key-2026';
+
+function issueSession(res, employeeId) {
+  const token = jwt.sign({ employee_id: employeeId }, jwtSecret(), { expiresIn: '8h' });
+  res.cookie('token', token, { ...cookieOptions(), maxAge: SESSION_MS });
+  return token;
+}
+
+const isNonEmptyString = (v, max = 200) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 
 /**
  * POST /api/auth/register
@@ -16,8 +23,11 @@ const JWT_SECRET = process.env.JWT_SECRET || 'prism-hackathon-secret-key-2026';
 router.post('/register', async (req, res) => {
   const { employee_id, full_name, email, password } = req.body;
 
-  if (!employee_id || !full_name || !email || !password) {
+  if (![employee_id, full_name, email].every((v) => isNonEmptyString(v)) || typeof password !== 'string') {
     return res.status(400).json({ error: 'All fields are required.' });
+  }
+  if (password.length > 200) {
+    return res.status(400).json({ error: 'Password is too long.' });
   }
   if (password.length < 6) {
     return res.status(400).json({ error: 'Password must be at least 6 characters.' });
@@ -39,13 +49,15 @@ router.post('/register', async (req, res) => {
     }
 
     const password_hash = await bcrypt.hash(password, SALT_ROUNDS);
-    const user = await User.create({ employee_id, full_name, email, password_hash });
+    const user = await User.create({ employee_id: employee_id.trim(), full_name: full_name.trim(), email: email.trim(), password_hash });
 
-    const token = jwt.sign({ employee_id: user.employee_id }, JWT_SECRET, { expiresIn: '8h' });
-    res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: 8 * 60 * 60 * 1000 });
+    const token = issueSession(res, user.employee_id);
 
     return res.status(201).json({ token, employee_id: user.employee_id, full_name: user.full_name });
   } catch (err) {
+    if (err.name === 'SequelizeValidationError') {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
     console.error('[Auth] Register error:', err.message);
     return res.status(500).json({ error: 'Registration failed. Please try again.' });
   }
@@ -56,12 +68,14 @@ router.post('/register', async (req, res) => {
  * Checks DB users first, then falls back to hardcoded demo credentials.
  */
 router.post('/login', async (req, res) => {
-  const { employee_id, password } = req.body;
+  const { employee_id, password } = req.body || {};
+  if (typeof employee_id !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ error: 'Employee ID and password are required.' });
+  }
 
   // 1. Try hardcoded demo credentials first
   if (employee_id === EMPLOYEE_ID && password === PASSWORD) {
-    const token = jwt.sign({ employee_id: EMPLOYEE_ID }, JWT_SECRET, { expiresIn: '8h' });
-    res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: 8 * 60 * 60 * 1000 });
+    const token = issueSession(res, EMPLOYEE_ID);
     return res.json({ token, employee_id: EMPLOYEE_ID });
   }
 
@@ -71,8 +85,7 @@ router.post('/login', async (req, res) => {
     if (user) {
       const match = await bcrypt.compare(password, user.password_hash);
       if (match) {
-        const token = jwt.sign({ employee_id: user.employee_id }, JWT_SECRET, { expiresIn: '8h' });
-        res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: 8 * 60 * 60 * 1000 });
+        const token = issueSession(res, user.employee_id);
         return res.json({ token, employee_id: user.employee_id, full_name: user.full_name });
       }
     }
@@ -87,7 +100,7 @@ router.post('/login', async (req, res) => {
  * POST /api/auth/logout
  */
 router.post('/logout', (req, res) => {
-  res.clearCookie('token');
+  res.clearCookie('token', cookieOptions());
   return res.json({ message: 'Logged out' });
 });
 

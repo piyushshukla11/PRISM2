@@ -1,8 +1,9 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useAuthStore } from '../store/authStore';
 import { fetchDashboard, fetchDashboardAll } from '../api';
 import { PRODUCTS, productNameMap } from '../constants/products';
+import { onSocket } from '../socket';
 import Waves from '../components/Waves';
 
 import HealthScoreCard from '../components/Dashboard/HealthScoreCard';
@@ -36,10 +37,14 @@ export default function MainPage() {
   const names = useMemo(() => productNameMap(), []);
   const currentProductMeta = PRODUCTS.find((p) => p.product_id === productId);
 
+  // Bumped when the pipeline finishes a review, so panels refetch without a page reload.
+  const [refreshKey, setRefreshKey] = useState(0);
+  const loadedKey = useRef(null);
+
   useEffect(() => {
     let cancelled = false;
     fetchDashboardAll()
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         if (!cancelled && Array.isArray(data)) setLeaderboard(data);
       })
@@ -47,24 +52,27 @@ export default function MainPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshKey]);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    // Full skeleton only when the product or platform changes, not on live refreshes.
+    const sliceKey = `${productId}|${platform}`;
+    if (loadedKey.current !== sliceKey) setLoading(true);
     fetchDashboard(productId, { platform: platform || undefined })
       .then(async (res) => {
-        if (!res.ok) throw new Error('Failed to load dashboard');
+        if (!res.ok) throw new Error(res.status === 401 ? 'Session expired' : 'Failed to load dashboard');
         return res.json();
       })
       .then((data) => {
         if (!cancelled) {
           setDash(data);
           setError(null);
+          loadedKey.current = sliceKey;
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) setError(e.message === 'Failed to fetch' ? 'Cannot reach the PRISM server.' : e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -72,7 +80,20 @@ export default function MainPage() {
     return () => {
       cancelled = true;
     };
-  }, [productId, platform]);
+  }, [productId, platform, refreshKey]);
+
+  // Live updates: refetch (debounced) when a review for any product finishes the pipeline.
+  useEffect(() => {
+    let timer = null;
+    const off = onSocket('review:processed', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setRefreshKey((k) => k + 1), 1200);
+    });
+    return () => {
+      clearTimeout(timer);
+      off();
+    };
+  }, []);
 
   const productLabel = names[productId] || dash?.product_id;
 
@@ -157,7 +178,7 @@ export default function MainPage() {
                 initial={{ scale: 0.9, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
               >
-                Demo Δ health {demoHealth}
+                Demo health → {demoHealth}
               </motion.span>
             )}
             <span className="hidden text-xs text-slate-500 sm:inline">{employeeId}</span>
@@ -295,19 +316,27 @@ export default function MainPage() {
                       </div>
                     </div>
 
-                    <ReviewDrilldown productId={productId} activeFeature={activeFeature} />
+                    <ReviewDrilldown
+                      productId={productId}
+                      activeFeature={activeFeature}
+                      platform={platform}
+                      refreshKey={refreshKey}
+                    />
                   </div>
                 </section>
 
-                <DemoCenter
-                  leaderboard={leaderboard}
-                  productNames={names}
-                  onHealthDelta={(h) => {
-                    setDemoHealth(h);
-                  }}
-                />
               </>
             )}
+
+            {/* Outside the loading branch so a running demo survives product/platform changes. */}
+            <DemoCenter
+              leaderboard={leaderboard}
+              productNames={names}
+              defaultProductId={productId}
+              onHealthDelta={(h) => {
+                setDemoHealth(h);
+              }}
+            />
           </div>
         </div>
       </div>
